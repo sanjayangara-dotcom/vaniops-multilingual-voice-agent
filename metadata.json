@@ -1,0 +1,6 @@
+{
+  "name": "VaniOps — Multilingual Voice Counter & Field Ledger Agent",
+  "description": "Real-time bidirectional voice counter and field ledger agent powered by Google Gemini Live API and Enterprise Grounding for Indian kirana, pharmacy, and field delivery operations.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
