@@ -37,6 +37,40 @@ const wss = new WebSocketServer({ server, path: '/api/live-ws' });
 // Conversation history for /api/agent/command multi-turn context (e.g. Demo 1 -> Demo 2)
 let textAgentHistory: Content[] = [];
 
+interface ActiveLiveSessionEntry {
+  sendSilentContext: (text: string) => void;
+}
+const activeLiveSessions = new Set<ActiveLiveSessionEntry>();
+
+function syncAgentStateContext(summary: string) {
+  if (textAgentHistory.length > 0) {
+    textAgentHistory = [
+      ...textAgentHistory.slice(-6),
+      {
+        role: 'user',
+        parts: [
+          {
+            text: `[LIVE STORE STATE SYNC]: ${summary}. Previous stock or balance numbers in earlier turns are now outdated; always call get_inventory_stock or verify_catalog_sku to read live values.`,
+          },
+        ],
+      },
+      {
+        role: 'model',
+        parts: [
+          {
+            text: 'Understood. I will call live inventory and Khata tools before reporting any stock or balance.',
+          },
+        ],
+      },
+    ];
+  }
+  for (const entry of activeLiveSessions) {
+    entry.sendSilentContext(
+      `[LIVE STORE STATE SYNC - DO NOT SPEAK ALOUD]: ${summary}. Always call get_inventory_stock or verify_catalog_sku for current stock.`
+    );
+  }
+}
+
 function broadcastState(extra?: Record<string, unknown>) {
   const payload = JSON.stringify({
     type: 'state',
@@ -165,13 +199,13 @@ async function generateWithFallback(
   const attempts: Array<{ model: string; useLowThinking: boolean; timeoutMs: number; delayMs: number }> =
     skipPrimary
       ? [
-          { model: 'gemini-3.1-flash-lite', useLowThinking: false, timeoutMs: 8000, delayMs: 0 },
+          { model: 'gemini-3.5-flash-lite', useLowThinking: false, timeoutMs: 8000, delayMs: 0 },
           { model: 'gemini-4-hydrogen', useLowThinking: true, timeoutMs: 6000, delayMs: 150 },
         ]
       : [
-          { model: 'gemini-4-hydrogen', useLowThinking: true, timeoutMs: 3500, delayMs: 0 },
-          { model: 'gemini-3.1-flash-lite', useLowThinking: false, timeoutMs: 8000, delayMs: 100 },
-          { model: 'gemini-3.1-flash-lite', useLowThinking: false, timeoutMs: 8000, delayMs: 300 },
+          { model: 'gemini-4-hydrogen', useLowThinking: true, timeoutMs: 5000, delayMs: 0 },
+          { model: 'gemini-3.5-flash-lite', useLowThinking: false, timeoutMs: 8000, delayMs: 100 },
+          { model: 'gemini-3.5-flash-lite', useLowThinking: false, timeoutMs: 8000, delayMs: 300 },
         ];
 
   let lastError: unknown;
@@ -228,6 +262,9 @@ app.post('/api/mode', (req: Request, res: Response) => {
 
 app.post('/api/ledger/undo', (_req: Request, res: Response) => {
   const result = store.undoLastAction();
+  if (result.undone) {
+    syncAgentStateContext(`Rolled back transaction ${result.undone.id} (${result.undone.itemsSummary})`);
+  }
   broadcastState();
   res.json(result);
 });
@@ -235,6 +272,9 @@ app.post('/api/ledger/undo', (_req: Request, res: Response) => {
 app.post('/api/override/resolve', (req: Request, res: Response) => {
   const approve = Boolean(req.body?.approve);
   const result = store.resolvePendingOverride(approve);
+  if (approve && result.success === true) {
+    syncAgentStateContext(`Approved credit override for ${String(result.customerName ?? 'customer')}`);
+  }
   broadcastState();
   res.json({ result, state: store.getState() });
 });
@@ -256,6 +296,11 @@ app.post('/api/inventory/restock', (req: Request, res: Response) => {
   if (!result.success) {
     res.status(404).json({ error: result.error || 'SKU not found.', state: result.state });
     return;
+  }
+  if (result.sku) {
+    syncAgentStateContext(
+      `Restocked +${quantity} ${result.sku.unit} of ${result.sku.name}; live stock is now ${result.sku.stock} ${result.sku.unit}`
+    );
   }
   broadcastState();
   res.json({ ok: true, sku: result.sku, addedQuantity: result.addedQuantity, state: result.state });
@@ -368,8 +413,8 @@ Listen to or read the shopkeeper's spoken input (which may be in Telugu, Hindi, 
 
     const modelsToTry =
       Date.now() < preferFlashLiteUntil
-        ? ['gemini-3.1-flash-lite', 'gemini-4-hydrogen']
-        : ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+        ? ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']
+        : ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
 
     let responseText = '';
     let lastError: unknown;
@@ -601,6 +646,7 @@ app.post('/api/skus', (req: Request, res: Response) => {
     return;
   }
   const state = store.getState();
+  syncAgentStateContext(`Added product "${name}" (${category}) with ${stock} ${unit} in stock`);
   broadcastState();
   res.json({ sku: result.sku, state });
 });
@@ -622,6 +668,7 @@ app.patch('/api/skus/:id/price', (req: Request, res: Response) => {
     return;
   }
   const state = store.getState();
+  syncAgentStateContext(`Updated price of SKU ${skuId} to ₹${unitPrice}`);
   broadcastState();
   res.json({ ok: true, result, state });
 });
@@ -702,6 +749,9 @@ app.post('/api/ledger/bill', (req: Request, res: Response) => {
   }
 
   const state = store.getState();
+  syncAgentStateContext(
+    `Recorded itemized bill for ${String(result.customerName ?? customerId)} (${sanitizedItems.map((i) => `${i.quantity} ${i.itemName}`).join(', ')})`
+  );
   broadcastState();
   res.json({ result, state });
 });
@@ -758,6 +808,7 @@ app.get('/api/audit/excel', async (req: Request, res: Response) => {
 app.post('/api/reset', (_req: Request, res: Response) => {
   textAgentHistory = [];
   const state = store.reset();
+  syncAgentStateContext('Demo inventory and Khata ledger reset to initial grounded stock');
   broadcastState();
   res.json({ state });
 });
@@ -996,7 +1047,25 @@ wss.on('connection', (clientWs) => {
     },
   });
 
+  const liveEntry: ActiveLiveSessionEntry = {
+    sendSilentContext: (text: string) => {
+      if (closed) return;
+      sessionPromise
+        .then((activeSession) => {
+          if (!closed) {
+            activeSession.sendClientContent({
+              turns: [{ role: 'user', parts: [{ text }] }],
+              turnComplete: false,
+            });
+          }
+        })
+        .catch(() => {});
+    },
+  };
+  activeLiveSessions.add(liveEntry);
+
   sessionPromise.catch((err) => {
+    activeLiveSessions.delete(liveEntry);
     if (!closed) {
       const { message } = formatGeminiError(err);
       sendJson({ type: 'error', message });
@@ -1050,6 +1119,7 @@ wss.on('connection', (clientWs) => {
 
   clientWs.on('close', () => {
     closed = true;
+    activeLiveSessions.delete(liveEntry);
     sessionPromise
       .then((activeSession) => {
         activeSession.close();

@@ -96,7 +96,8 @@ export interface AuditLogEntry {
     | 'record_itemized_bill'
     | 'update_customer_due'
     | 'update_sku_price'
-    | 'credit_walkin_payment';
+    | 'credit_walkin_payment'
+    | 'get_inventory_stock';
   args: Record<string, unknown>;
   verdict: 'PASSED' | 'GUARDRAIL_BLOCKED' | 'REORDER_TRIGGERED' | 'OVERRIDDEN' | 'MODIFIED';
   result: Record<string, unknown>;

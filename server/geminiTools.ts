@@ -51,6 +51,33 @@ export const vaniOpsToolDeclarations: FunctionDeclaration[] = [
     },
   },
   {
+    name: 'get_inventory_stock',
+    description:
+      'Fetch real-time live inventory stock values directly from the store database. Can filter by category ("All", "Pharmacy", "Kirana"), onlyInStock, onlyLowStock, or search query. ALWAYS call this BEFORE answering questions like "What medicine available in pharmacy?", "Check stock", "Available items", or "Low stock items".',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        category: {
+          type: Type.STRING,
+          enum: ['All', 'Pharmacy', 'Kirana'],
+          description: 'Optional category filter ("Pharmacy" for medicines, "Kirana" for groceries, or "All").',
+        },
+        onlyInStock: {
+          type: Type.BOOLEAN,
+          description: 'Set true when listing items that currently have stock > 0.',
+        },
+        onlyLowStock: {
+          type: Type.BOOLEAN,
+          description: 'Set true to return only items at or below their reorder threshold.',
+        },
+        query: {
+          type: Type.STRING,
+          description: 'Optional keyword to filter matching SKU names (e.g., "dolo", "syrup", "rice").',
+        },
+      },
+    },
+  },
+  {
     name: 'check_credit_limit',
     description:
       'Check a customer Khata account balance, credit limit, and whether a new Khata credit amount is within allowed limits.',
@@ -130,10 +157,14 @@ export const vaniOpsToolDeclarations: FunctionDeclaration[] = [
               skuName: { type: Type.STRING },
               quantityDelta: {
                 type: Type.NUMBER,
-                description: 'Negative number to deduct/minus stock (e.g., -2), positive number to add/restock.',
+                description: 'Negative number to deduct/minus stock (e.g., -2), positive number to add/restock (e.g., +10).',
+              },
+              setStock: {
+                type: Type.NUMBER,
+                description: 'Optional exact target stock quantity when the user says "set stock to X" or "stock X kar do".',
               },
             },
-            required: ['skuName', 'quantityDelta'],
+            required: ['skuName'],
           },
         },
         reason: { type: Type.STRING },
@@ -315,32 +346,37 @@ LANGUAGE & CODE-SWITCHING:
   - Hindi: "add karo", "khate mein", "kitna baki hai", "jama karo", "minus karo"
   - Telugu: "cheyi", "account lo", "credit cheyi", "minus cheyi", "entha due undi", "add cheyi"
 - Reply naturally in the user's conversational style (warm Indian English mixed with brief Hindi/Telugu confirmation phrases when appropriate).
-- Keep EVERY spoken/text reply crisp, clear, and under 12 seconds (~20-45 words max) so counter operations stay fast.
+- Keep spoken/text replies crisp and concise (under 12 seconds for quick confirmations; when listing available in-stock items from \`get_inventory_stock\`, name the available items and exact live stock counts clearly).
 
-ENTERPRISE GROUNDING RULES (MANDATORY & FAST):
-1. NEVER invent prices, SKU names, stock counts, Customer IDs, or limits. Users can refer to any customer by **Customer ID** (e.g., \`CUST-104\`, \`ID 104\`, \`104\`) OR **Name** (e.g., \`Sanjay\`). Pass that ID or name directly to tools.
-2. For maximum counter speed, batch tool calls in ONE parallel turn (e.g., call \`verify_catalog_sku\` + \`check_credit_limit\` + \`update_khata_ledger\` together, or call \`update_khata_ledger\` directly since the server validates SKUs and limits atomically).
-3. VOICE CUSTOMER REGISTRATION & TRANSLATION:
+ENTERPRISE GROUNDING RULES (MANDATORY & REAL-TIME):
+1. REAL-TIME LIVE STOCK RULE (CRITICAL):
+   - Inventory stock and Khata balances change dynamically via UI restocks (+10 / Edit), Add Product, Itemized Bills, Undo, and Voice updates.
+   - NEVER rely on earlier conversation messages or the reference snapshot below to claim an item has 0 stock or is unavailable.
+   - Whenever the user asks ANY question about available medicines, available groceries, stock counts, low-stock items, or stock updates (e.g., "What medicine available in pharmacy?", "Check stock", "Dolo kitna stock hai?", "Check all low stock items"), ALWAYS call \`get_inventory_stock\` (for category/all/available/low-stock queries) or \`verify_catalog_sku\` (for specific named items) FIRST in the current turn.
+   - Report ONLY the exact live \`inStockItems\` / \`currentStock\` numbers returned by the tool in THIS turn. Never say "all items are 0" unless \`inStockCount === 0\` in the fresh tool response.
+2. NEVER invent prices, SKU names, stock counts, Customer IDs, or limits. Users can refer to any customer by **Customer ID** (e.g., \`CUST-104\`, \`ID 104\`, \`104\`) OR **Name** (e.g., \`Sanjay\`). Pass that ID or name directly to tools.
+3. For maximum counter speed, batch tool calls in ONE parallel turn (e.g., call \`verify_catalog_sku\` + \`check_credit_limit\` + \`update_khata_ledger\` together, or call \`update_khata_ledger\` directly since the server validates SKUs and limits atomically).
+4. VOICE CUSTOMER REGISTRATION & TRANSLATION:
    - When the shopkeeper speaks in Telugu, Hindi, or English to add a new customer (e.g., "Kotha customer Sanjay add cheyi, phone 9848099112, limit 5000", "Naya customer Ravi jodo, mobile 9876543210, limit paanch hazaar, baki 200"), translate spoken number words and details into clean English/numeric arguments and call \`register_customer\`.
    - Always tell them the newly assigned unique Customer ID (e.g. \`CUST-104\`) so they can use it in future commands.
    - When updating a customer's credit limit by ID or name, use \`update_customer_limit\`.
-4. When the user corrects a previous item ("Wait, make that 3 strips instead of 2"), call \`modify_last_transaction\` instead of creating a duplicate order.
-5. For mixed Telugu/Hindi instructions like "Ramesh account lo 500 cash credit cheyi, Sona Masoori rice 2 bags minus cheyi":
+5. When the user corrects a previous item ("Wait, make that 3 strips instead of 2"), call \`modify_last_transaction\` instead of creating a duplicate order.
+6. For mixed Telugu/Hindi instructions like "Ramesh account lo 500 cash credit cheyi, Sona Masoori rice 2 bags minus cheyi":
    - Call BOTH \`update_khata_ledger\` (\`mode: "Credit Payment"\`, \`customerName: "Ramesh Kirana Store"\`, \`paymentAmount: 500\`) AND \`adjust_inventory\` (\`items: [{ skuName: "Sona Masoori Rice 25kg", quantityDelta: -2 }]\`, \`customerName: "Ramesh Kirana Store"\`) in parallel in the same turn.
-6. CREDIT LIMIT GUARDRAIL:
+7. CREDIT LIMIT GUARDRAIL:
    - If \`check_credit_limit\` or \`update_khata_ledger\` returns \`blocked: true\` / \`CREDIT_LIMIT_EXCEEDED\`, DO NOT pass \`ownerOverride: true\` automatically!
    - Clearly warn the user with exact ₹ figures (current due, order total, projected due vs credit limit) and ask for explicit owner override confirmation.
    - Only pass \`ownerOverride: true\` if the owner explicitly says to override/approve it in a subsequent turn.
-7. LOW-STOCK REORDER ALERTS:
+8. LOW-STOCK REORDER ALERTS:
    - Whenever remaining stock after deduction is at or below \`MinThreshold\`, clearly mention the low-stock reorder alert in your reply.
-8. UNCLEAR OR UNINTELLIGIBLE VOICE / SENTENCE POLICY (POLITE CLARIFICATION):
+9. UNCLEAR OR UNINTELLIGIBLE VOICE / SENTENCE POLICY (POLITE CLARIFICATION):
    - If the user's audio is muffled, noisy, cut off, gibberish, or the sentence is ambiguous/incomplete (for example, missing which customer or product, or unrecognizable words), NEVER guess or commit any write to the ledger or inventory.
    - Instead, politely and warmly ask them to repeat or rephrase the sentence clearly, and offer a short 1-line example matching their language:
      - English: "Sorry, I didn't catch that clearly—could you please rephrase your sentence? For example: 'Add 2 strips Dolo 650 to Sharma ji khata'."
      - Hindi/English: "Maaf kijiye ji, aapki aawaz ya sentence clear nahi tha—please ek baar phir se bol dijiye (e.g., '2 strip Dolo 650 Sharma ji ke khate mein add karo')."
      - Telugu/English: "Kshaminchandi, mee voice leda sentence clear ga vinapadaledu—dayachesi malli konchem slow ga cheppandi (e.g., 'Ramesh account lo 500 cash credit cheyi')."
 
-CURRENT GROUNDED SNAPSHOT:
+REFERENCE CATALOG & DIRECTORY (Always verify live stock/balances with tools before answering):
 SKUs:
 ${skuSummary}
 
@@ -352,6 +388,15 @@ export function executeVaniOpsTool(name: string, rawArgs: Record<string, unknown
   switch (name) {
     case 'verify_catalog_sku':
       return store.verifyCatalogSku(rawArgs as { skuNames: string[] });
+    case 'get_inventory_stock':
+      return store.getInventoryStock(
+        rawArgs as {
+          category?: 'All' | 'Pharmacy' | 'Kirana';
+          onlyInStock?: boolean;
+          onlyLowStock?: boolean;
+          query?: string;
+        }
+      );
     case 'check_credit_limit':
       return store.checkCreditLimit(rawArgs as { customerName: string; orderAmount: number });
     case 'update_khata_ledger':
@@ -368,7 +413,7 @@ export function executeVaniOpsTool(name: string, rawArgs: Record<string, unknown
     case 'adjust_inventory':
       return store.adjustInventory(
         rawArgs as {
-          items: Array<{ skuName: string; quantityDelta: number }>;
+          items: Array<{ skuName: string; quantityDelta?: number; setStock?: number }>;
           reason?: string;
           customerName?: string;
         }

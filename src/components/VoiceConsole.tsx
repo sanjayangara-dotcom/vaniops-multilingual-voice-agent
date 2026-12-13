@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Loader2,
   Mic,
   MicOff,
   RotateCcw,
   Send,
   ShieldAlert,
+  Sparkles,
   Volume2,
   VolumeX,
   XCircle,
@@ -82,6 +85,59 @@ export const QUICK_DEMO_COMMANDS = [
   },
 ];
 
+const QUICK_COUNTER_PROMPTS = [
+  { label: 'Pharmacy Stock', command: 'What medicine available in pharmacy?' },
+  { label: 'Low Stock', command: 'Check all low stock items' },
+  { label: 'Kirana Stock', command: 'Check all Kirana grocery items in stock' },
+] as const;
+
+function renderInlineBold(text: string) {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-[#0B1F3A]">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <Fragment key={idx}>{part}</Fragment>;
+  });
+}
+
+function FormattedTranscriptText({ text, isUser }: { text: string; isUser: boolean }) {
+  if (isUser) {
+    return <span>{text}</span>;
+  }
+
+  const lines = text.split('\n');
+  return (
+    <div className="space-y-1">
+      {lines.map((rawLine, idx) => {
+        const line = rawLine.trim();
+        if (!line) return <div key={idx} className="h-1" />;
+        const isBullet = /^[-•*]\s+/.test(line);
+        const content = isBullet ? line.replace(/^[-•*]\s+/, '') : line;
+        if (isBullet) {
+          return (
+            <div key={idx} className="flex items-start gap-2 pl-0.5">
+              <span className="text-[#1A73E8] font-bold leading-5" aria-hidden="true">
+                •
+              </span>
+              <span className="flex-1 leading-relaxed">{renderInlineBold(content)}</span>
+            </div>
+          );
+        }
+        return (
+          <p key={idx} className="leading-relaxed">
+            {renderInlineBold(content)}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
 interface VoiceConsoleProps {
   mode: OperationMode;
   isLiveConnected: boolean;
@@ -102,7 +158,6 @@ interface VoiceConsoleProps {
 }
 
 export function VoiceConsole({
-  mode,
   isLiveConnected,
   isLiveConnecting,
   isModelSpeaking,
@@ -121,6 +176,8 @@ export function VoiceConsole({
 }: VoiceConsoleProps) {
   const [inputText, setInputText] = useState('');
   const [soundMuted, setSoundMuted] = useState(() => isNotificationSoundMuted());
+  const [showDemoTray, setShowDemoTray] = useState(true);
+  const [demoLangFilter, setDemoLangFilter] = useState<'All' | 'Hindi/EN' | 'Telugu/EN'>('All');
   const transcriptEndRef = useRef<HTMLDivElement | null>(null);
 
   const toggleSound = () => {
@@ -132,6 +189,16 @@ export function VoiceConsole({
   useEffect(() => {
     transcriptEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [transcripts]);
+
+  const filteredDemos = useMemo(() => {
+    if (demoLangFilter === 'Hindi/EN') {
+      return QUICK_DEMO_COMMANDS.filter((c) => c.lang !== 'Telugu/English');
+    }
+    if (demoLangFilter === 'Telugu/EN') {
+      return QUICK_DEMO_COMMANDS.filter((c) => c.lang === 'Telugu/English');
+    }
+    return QUICK_DEMO_COMMANDS;
+  }, [demoLangFilter]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -147,25 +214,34 @@ export function VoiceConsole({
       className="flex flex-col bg-white border border-slate-200 rounded-xl overflow-hidden h-full"
     >
       {/* Console Header */}
-      <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 bg-slate-50/70">
-        <div>
-          <h2 className="text-base font-semibold text-[#0B1F3A] font-[var(--font-display)]">
-            Live Voice Command Console
-          </h2>
-          <p className="text-xs text-slate-500 mt-0.5">
-            {mode === 'counter'
-              ? 'Counter POS · Telugu, Hindi & English'
-              : 'Field Beat Agent · Collections & Dispatch'}
+      <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-2 bg-[#F8FAFC]">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <h2 className="text-base font-semibold text-[#0B1F3A] font-[var(--font-display)] truncate">
+              Voice Command Console
+            </h2>
+            <span
+              className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wide border whitespace-nowrap ${
+                isLiveConnected
+                  ? 'bg-[#0F9D58]/10 text-[#0F9D58] border-[#0F9D58]/30'
+                  : 'bg-slate-100 text-slate-600 border-slate-200'
+              }`}
+            >
+              {isLiveConnected ? 'Live' : 'Counter POS'}
+            </span>
+          </div>
+          <p className="text-xs text-slate-500 mt-0.5 truncate">
+            Telugu, Hindi &amp; English · Real-time billing &amp; stock
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 shrink-0">
           <button
             type="button"
             onClick={toggleSound}
             title={soundMuted ? 'Unmute soft notification chimes' : 'Mute soft notification chimes'}
             aria-label={soundMuted ? 'Unmute notification chimes' : 'Mute notification chimes'}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-[#0B1F3A] hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-200 bg-white text-[#0B1F3A] hover:border-slate-300 hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
           >
             {soundMuted ? (
               <VolumeX className="w-3.5 h-3.5 text-slate-400" />
@@ -179,57 +255,48 @@ export function VoiceConsole({
             type="button"
             onClick={onUndoLast}
             disabled={!canUndo || isProcessingText}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 bg-white text-[#0B1F3A] hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 bg-white text-[#0B1F3A] hover:border-slate-300 hover:bg-slate-50 disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Undo Last Action</span>
+            <span>Undo</span>
           </button>
         </div>
       </div>
 
-      {/* Live Mic Trigger + Waveform */}
-      <div className="p-5 border-b border-slate-200 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+      {/* Live Voice Studio Controls */}
+      <div className="px-4 sm:px-5 py-3.5 border-b border-slate-200 space-y-2.5 bg-white">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
           <button
             type="button"
             onClick={isLiveConnected ? onStopLive : onStartLive}
             disabled={isLiveConnecting}
-            className={`relative flex-1 inline-flex items-center justify-center gap-2.5 px-5 py-3.5 rounded-xl font-semibold text-sm transition-all cursor-pointer whitespace-nowrap ${
+            className={`flex-1 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl font-semibold text-sm transition-colors cursor-pointer whitespace-nowrap ${
               isLiveConnected
                 ? 'bg-[#DB4437] text-white hover:bg-[#c5392d]'
-                : 'bg-[#1A73E8] text-white hover:bg-[#155ec2]'
+                : 'bg-[#0B1F3A] text-white hover:bg-[#143056]'
             } disabled:opacity-60`}
           >
             {isLiveConnecting ? (
               <>
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Connecting Gemini Live...</span>
+                <span>Connecting Voice...</span>
               </>
             ) : isLiveConnected ? (
               <>
                 <MicOff className="w-4 h-4" />
-                <span>Stop Live Voice Session</span>
+                <span>Stop Live Voice</span>
               </>
             ) : (
               <>
-                <Mic className="w-4 h-4" />
+                <Mic className="w-4 h-4 text-[#34A853]" />
                 <span>Start Live Voice Session</span>
               </>
             )}
           </button>
 
-          <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-slate-200 bg-slate-50 text-xs font-medium text-[#0B1F3A] shrink-0">
-            {isLiveConnected ? (
-              <>
-                <span className="w-2 h-2 rounded-full bg-[#0F9D58] animate-pulse" aria-hidden="true" />
-                <span>Barge-In / Interrupt Ready</span>
-              </>
-            ) : (
-              <>
-                <Volume2 className="w-3.5 h-3.5 text-slate-500" />
-                <span className="text-slate-600">Barge-In / Interrupt Ready</span>
-              </>
-            )}
+          <div className="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-medium text-slate-600 shrink-0 whitespace-nowrap">
+            <Volume2 className={`w-3.5 h-3.5 ${isLiveConnected ? 'text-[#0F9D58]' : 'text-slate-400'}`} />
+            <span>Interrupt Ready</span>
           </div>
         </div>
 
@@ -240,7 +307,7 @@ export function VoiceConsole({
         />
 
         {micError && (
-          <div className="flex items-start justify-between gap-2 p-3 rounded-lg border border-[#DB4437]/40 bg-[#DB4437]/5 text-xs text-[#991B1B]">
+          <div className="flex items-start justify-between gap-2 p-2.5 rounded-lg border border-[#DB4437]/40 bg-[#DB4437]/5 text-xs text-[#991B1B]">
             <div className="flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-[#DB4437] shrink-0 mt-0.5" />
               <span>{micError}</span>
@@ -261,7 +328,7 @@ export function VoiceConsole({
       {pendingOverride && (
         <div
           role="alert"
-          className="mx-5 mt-4 p-4 rounded-xl border border-[#DB4437] bg-[#DB4437]/5 space-y-3"
+          className="mx-4 sm:mx-5 mt-3 p-3.5 rounded-xl border border-[#DB4437] bg-[#DB4437]/5 space-y-2.5"
         >
           <div className="flex items-start gap-2.5">
             <ShieldAlert className="w-5 h-5 text-[#DB4437] shrink-0 mt-0.5" />
@@ -295,7 +362,7 @@ export function VoiceConsole({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-2 pt-0.5">
             <button
               type="button"
               onClick={() => onResolveOverride(true)}
@@ -317,11 +384,14 @@ export function VoiceConsole({
       )}
 
       {/* Real-time Scrolling Live Transcript */}
-      <div className="flex-1 min-h-[240px] max-h-[340px] overflow-y-auto px-5 py-4 space-y-3 bg-slate-50/40">
+      <div className="flex-1 min-h-[250px] max-h-[380px] overflow-y-auto px-4 sm:px-5 py-4 space-y-3 bg-[#F8FAFC]">
         {transcripts.map((entry) => {
           if (entry.role === 'system') {
             return (
-              <div key={entry.id} className="text-xs text-slate-500 text-center py-1">
+              <div
+                key={entry.id}
+                className="text-[11px] text-slate-500 text-center py-1 px-2 rounded-md bg-slate-100/80 mx-auto max-w-[95%]"
+              >
                 <span>{entry.text}</span>
                 <span className="mx-1.5" aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums">{entry.timestamp}</span>
@@ -335,15 +405,15 @@ export function VoiceConsole({
               key={entry.id}
               className={`flex flex-col ${isUser ? 'items-end' : 'items-start'}`}
             >
-              <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mb-1">
+              <div className="flex items-center gap-1.5 text-[11px] text-slate-500 mb-1 px-0.5">
                 <span className="font-semibold text-[#0B1F3A]">
-                  {isUser ? 'Counter / Field User' : 'VaniOps Agent'}
+                  {isUser ? 'Shopkeeper' : 'VaniOps Agent'}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono tabular-nums">{entry.timestamp}</span>
               </div>
               <div
-                className={`max-w-[92%] px-3.5 py-2.5 rounded-xl text-sm leading-relaxed ${
+                className={`max-w-[92%] px-3.5 py-2.5 rounded-xl text-sm ${
                   isUser
                     ? 'bg-[#0B1F3A] text-white'
                     : entry.guardrailAlert
@@ -351,77 +421,142 @@ export function VoiceConsole({
                     : 'bg-white border border-slate-200 text-[#0B1F3A]'
                 }`}
               >
-                {entry.text}
+                <FormattedTranscriptText text={entry.text} isUser={isUser} />
               </div>
             </div>
           );
         })}
         {isProcessingText && (
-          <div className="flex items-center gap-2 text-xs text-slate-500 py-1">
+          <div className="flex items-center gap-2 text-xs text-slate-600 py-1.5 px-3 rounded-lg bg-white border border-slate-200 w-fit">
             <Loader2 className="w-3.5 h-3.5 animate-spin text-[#1A73E8]" />
-            <span>Grounding SKUs &amp; checking Khata guardrails...</span>
+            <span>Checking live stock &amp; Khata guardrails...</span>
           </div>
         )}
         <div ref={transcriptEndRef} />
       </div>
 
-      {/* Text Fallback Input */}
-      <form onSubmit={handleSubmit} className="px-5 py-3 border-t border-slate-200 bg-white flex items-center gap-2">
-        <input
-          type="text"
-          value={inputText}
-          onChange={(e) => setInputText(e.target.value)}
-          placeholder="Type or speak in Telugu, Hindi, or English..."
-          className="flex-1 px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white text-[#0B1F3A] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1A73E8]/30 focus:border-[#1A73E8]"
-        />
-        <button
-          type="submit"
-          disabled={!inputText.trim() || isProcessingText}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#1A73E8] text-white text-sm font-medium hover:bg-[#155ec2] disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          <Send className="w-3.5 h-3.5" />
-          <span>Send</span>
-        </button>
-      </form>
-
-      {/* Quick Demo Test Buttons */}
-      <div className="px-5 py-4 border-t border-slate-200 bg-slate-50/70 space-y-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-xs font-semibold text-[#0B1F3A]">
-            Top 10 Quick Demo Commands
-          </h3>
-          <span className="text-[11px] text-slate-500">
-            {isLiveConnected ? 'Sends to Live Voice' : '8 Hindi/EN · 2 Telugu/EN'}
-          </span>
-        </div>
-
-        <div className="max-h-[290px] overflow-y-auto pr-1 space-y-2">
-          {QUICK_DEMO_COMMANDS.map((cmd, idx) => (
+      {/* Quick One-Tap Stock & Command Bar + Input */}
+      <div className="border-t border-slate-200 bg-white px-4 sm:px-5 pt-2.5 pb-3.5 space-y-2.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-medium text-slate-400 mr-0.5">Quick ask:</span>
+          {QUICK_COUNTER_PROMPTS.map((item) => (
             <button
-              key={cmd.id}
+              key={item.label}
               type="button"
               disabled={isProcessingText}
-              onClick={() => onSendCommand(cmd.text)}
-              className="w-full text-left px-3 py-2.5 rounded-lg border border-slate-200 bg-white hover:border-[#1A73E8] hover:bg-[#1A73E8]/[0.03] transition-colors disabled:opacity-50 cursor-pointer group"
+              onClick={() => onSendCommand(item.command)}
+              className="px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-medium text-[#0B1F3A] hover:border-[#1A73E8] hover:text-[#1A73E8] hover:bg-[#1A73E8]/[0.04] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
             >
-              <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 mb-0.5">
-                <span className="font-medium text-[#1A73E8] truncate">
-                  {String(idx + 1).padStart(2, '0')}. {cmd.label}
-                </span>
-                <span className="flex items-center gap-1.5 shrink-0">
-                  <span className="text-slate-400">{cmd.lang}</span>
-                  <span aria-hidden="true">·</span>
-                  <span className="text-slate-400 group-hover:text-[#1A73E8] transition-colors font-medium">
-                    Run
-                  </span>
-                </span>
-              </div>
-              <div className="text-xs font-medium text-[#0B1F3A] leading-snug">
-                &ldquo;{cmd.text}&rdquo;
-              </div>
+              {item.label}
             </button>
           ))}
         </div>
+
+        <form onSubmit={handleSubmit} className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={isLiveConnected ? onStopLive : onStartLive}
+            disabled={isLiveConnecting}
+            title={isLiveConnected ? 'Stop Live Voice' : 'Start Live Voice'}
+            aria-label={isLiveConnected ? 'Stop Live Voice' : 'Start Live Voice'}
+            className={`p-2.5 rounded-lg border transition-colors shrink-0 cursor-pointer ${
+              isLiveConnected
+                ? 'border-[#DB4437]/40 bg-[#DB4437]/10 text-[#DB4437] hover:bg-[#DB4437]/15'
+                : 'border-slate-200 bg-slate-50 text-[#0B1F3A] hover:border-[#1A73E8] hover:text-[#1A73E8]'
+            }`}
+          >
+            {isLiveConnected ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+          </button>
+
+          <input
+            type="text"
+            value={inputText}
+            onChange={(e) => setInputText(e.target.value)}
+            placeholder="Ask stock, bill, or speak (HI / TE / EN)..."
+            className="flex-1 min-w-0 px-3 py-2 text-sm rounded-lg border border-slate-300 bg-white text-[#0B1F3A] placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#1A73E8]/30 focus:border-[#1A73E8]"
+          />
+
+          <button
+            type="submit"
+            disabled={!inputText.trim() || isProcessingText}
+            className="inline-flex items-center gap-1.5 px-3.5 sm:px-4 py-2 rounded-lg bg-[#1A73E8] text-white text-sm font-semibold hover:bg-[#155ec2] disabled:opacity-45 disabled:cursor-not-allowed transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Send className="w-3.5 h-3.5" />
+            <span>Send</span>
+          </button>
+        </form>
+      </div>
+
+      {/* Collapsible & Filterable Top 10 Quick Demo Commands */}
+      <div className="px-4 sm:px-5 py-3 border-t border-slate-200 bg-[#F8FAFC] space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setShowDemoTray((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0B1F3A] hover:text-[#1A73E8] transition-colors cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#1A73E8]" />
+            <span>Top 10 Demo Voice Commands</span>
+            {showDemoTray ? (
+              <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
+            ) : (
+              <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
+            )}
+          </button>
+
+          {showDemoTray && (
+            <div
+              className="flex items-center gap-1 p-0.5 rounded-md bg-slate-200/70"
+              role="group"
+              aria-label="Filter demo commands by language"
+            >
+              {(['All', 'Hindi/EN', 'Telugu/EN'] as const).map((filter) => (
+                <button
+                  key={filter}
+                  type="button"
+                  onClick={() => setDemoLangFilter(filter)}
+                  className={`px-2 py-0.5 text-[11px] font-medium rounded transition-colors cursor-pointer whitespace-nowrap ${
+                    demoLangFilter === filter
+                      ? 'bg-white text-[#0B1F3A]'
+                      : 'text-slate-600 hover:text-[#0B1F3A]'
+                  }`}
+                >
+                  {filter}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {showDemoTray && (
+          <div className="max-h-[240px] overflow-y-auto pr-1 space-y-1.5">
+            {filteredDemos.map((cmd, idx) => (
+              <button
+                key={cmd.id}
+                type="button"
+                disabled={isProcessingText}
+                onClick={() => onSendCommand(cmd.text)}
+                className="w-full text-left px-3 py-2 rounded-lg border border-slate-200 bg-white hover:border-[#1A73E8] hover:bg-[#1A73E8]/[0.03] transition-colors disabled:opacity-50 cursor-pointer group"
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 mb-0.5">
+                  <span className="font-semibold text-[#1A73E8] truncate">
+                    {String(idx + 1).padStart(2, '0')}. {cmd.label}
+                  </span>
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-slate-400">{cmd.lang}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="text-slate-500 group-hover:text-[#1A73E8] transition-colors font-medium">
+                      Run
+                    </span>
+                  </span>
+                </div>
+                <div className="text-xs text-[#0B1F3A] leading-snug">
+                  &ldquo;{cmd.text}&rdquo;
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </section>
   );

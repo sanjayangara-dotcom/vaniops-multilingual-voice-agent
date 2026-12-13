@@ -236,15 +236,94 @@ export class VaniOpsStore {
         found: true,
         skuId: sku.id,
         name: sku.name,
+        category: sku.category,
         unit: sku.unit,
         unitPrice: sku.unitPrice,
         currentStock: sku.stock,
+        inStock: sku.stock > 0,
         minThreshold: sku.minThreshold,
         lowStock: sku.stock <= sku.minThreshold,
+        reorderQueued: sku.reorderQueued,
       };
     });
     const result = { verified: matches };
     this.recordAudit('verify_catalog_sku', args, 'PASSED', result, start);
+    return result;
+  }
+
+  getInventoryStock(args: {
+    category?: 'All' | 'Pharmacy' | 'Kirana' | string;
+    onlyInStock?: boolean;
+    onlyLowStock?: boolean;
+    query?: string;
+  }): Record<string, unknown> {
+    const start = Date.now();
+    const rawCat = (args.category ?? 'All').trim().toLowerCase();
+    const categoryFilter =
+      rawCat === 'pharmacy' || rawCat === 'medical' || rawCat === 'medicine' || rawCat === 'medicines'
+        ? 'Pharmacy'
+        : rawCat === 'kirana' || rawCat === 'grocery' || rawCat === 'groceries'
+        ? 'Kirana'
+        : 'All';
+    const q = normalizeQuery(args.query ?? '');
+
+    let matched = this.skus.filter((sku) => {
+      if (categoryFilter !== 'All' && sku.category !== categoryFilter) {
+        return false;
+      }
+      if (q) {
+        const hit =
+          normalizeQuery(sku.name).includes(q) ||
+          normalizeQuery(sku.category).includes(q) ||
+          sku.aliases.some((a) => normalizeQuery(a).includes(q) || q.includes(normalizeQuery(a)));
+        if (!hit) return false;
+      }
+      return true;
+    });
+
+    if (args.onlyInStock) {
+      matched = matched.filter((s) => s.stock > 0);
+    }
+    if (args.onlyLowStock) {
+      matched = matched.filter((s) => s.stock <= s.minThreshold);
+    }
+
+    const inStockItems = matched
+      .filter((s) => s.stock > 0)
+      .map((s) => ({
+        skuId: s.id,
+        name: s.name,
+        category: s.category,
+        unit: s.unit,
+        unitPrice: s.unitPrice,
+        stock: s.stock,
+        minThreshold: s.minThreshold,
+        lowStock: s.stock <= s.minThreshold,
+      }));
+
+    const outOfStockItems = matched
+      .filter((s) => s.stock <= 0)
+      .map((s) => ({
+        skuId: s.id,
+        name: s.name,
+        category: s.category,
+        unit: s.unit,
+        unitPrice: s.unitPrice,
+        stock: 0,
+        minThreshold: s.minThreshold,
+      }));
+
+    const result = {
+      checkedAt: formatNowTime(),
+      category: categoryFilter,
+      totalMatchingSkus: matched.length,
+      inStockCount: inStockItems.length,
+      outOfStockCount: outOfStockItems.length,
+      lowStockCount: matched.filter((s) => s.stock <= s.minThreshold).length,
+      inStockItems,
+      outOfStockItems,
+    };
+    this.recordAudit('get_inventory_stock', args, 'PASSED', result, start);
     return result;
   }
 
@@ -343,7 +422,7 @@ export class VaniOpsStore {
   }
 
   adjustInventory(args: {
-    items: Array<{ skuName: string; quantityDelta: number }>;
+    items: Array<{ skuName: string; quantityDelta?: number; setStock?: number }>;
     reason?: string;
     customerName?: string;
   }): Record<string, unknown> {
@@ -358,8 +437,12 @@ export class VaniOpsStore {
       if (!sku) {
         return { success: false, error: `SKU "${req.skuName}" not found in catalog.` };
       }
-      const delta = Number(req.quantityDelta) || 0;
       const prevStock = sku.stock;
+      const hasSetStock =
+        req.setStock !== undefined && req.setStock !== null && Number.isFinite(Number(req.setStock));
+      const delta = hasSetStock
+        ? Math.max(0, Math.round(Number(req.setStock))) - prevStock
+        : Number(req.quantityDelta) || 0;
       const nextStock = Math.max(0, prevStock + delta);
       const actualDelta = nextStock - prevStock;
       sku.stock = nextStock;
